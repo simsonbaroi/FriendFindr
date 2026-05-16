@@ -1,7 +1,6 @@
 import React from "react";
-import { View, Text, StyleSheet, Image } from "react-native";
+import { View, Text, Image } from "react-native";
 
-// Distinct background colors for initials — cycling through a palette
 const AVATAR_COLORS = [
   "#0096B4", "#7C3AED", "#059669", "#D97706",
   "#DC2626", "#2563EB", "#DB2777", "#0891B2",
@@ -21,7 +20,7 @@ interface AvatarProps {
   size?: number;
 }
 
-export function Avatar({ uri, name, size = 44 }: AvatarProps) {
+export const Avatar = React.memo(function Avatar({ uri, name, size = 44 }: AvatarProps) {
   const initials = (name || "?")
     .split(" ")
     .map((w) => w[0])
@@ -53,15 +52,9 @@ export function Avatar({ uri, name, size = 44 }: AvatarProps) {
         justifyContent: "center",
       }}
     >
-      <Text
-        style={{
-          fontSize,
-          fontFamily: "Inter_700Bold",
-          color: bgColor,
-        }}
-      >
+      <Text style={{ fontSize, fontFamily: "Inter_700Bold", color: bgColor }}>
         {initials}
       </Text>
     </View>
   );
-}
+});

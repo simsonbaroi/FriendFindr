@@ -11,7 +11,7 @@ interface UserCardProps {
   rightElement?: React.ReactNode;
 }
 
-export function UserCard({ user, onPress, rightElement }: UserCardProps) {
+export const UserCard = React.memo(function UserCard({ user, onPress, rightElement }: UserCardProps) {
   const colors = useColors();
 
   return (
@@ -51,36 +51,18 @@ export function UserCard({ user, onPress, rightElement }: UserCardProps) {
           </View>
         )}
       </View>
-      {rightElement ?? (
-        <Feather name="chevron-right" size={17} color={colors.border} />
-      )}
+      {rightElement ?? <Feather name="chevron-right" size={17} color={colors.border} />}
     </TouchableOpacity>
   );
-}
+});
 
 const styles = StyleSheet.create({
-  card: {
-    flexDirection: "row",
-    alignItems: "center",
-    padding: 14,
-    borderRadius: 16,
-    borderWidth: 1,
-    gap: 12,
-  },
+  card: { flexDirection: "row", alignItems: "center", padding: 14, borderRadius: 16, borderWidth: 1, gap: 12 },
   info: { flex: 1, gap: 3 },
   name: { fontSize: 15, fontFamily: "Inter_600SemiBold" },
   username: { fontSize: 13, fontFamily: "Inter_400Regular" },
   bio: { fontSize: 13, fontFamily: "Inter_400Regular", marginTop: 1 },
-  profPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    alignSelf: "flex-start",
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 20,
-    gap: 4,
-    marginTop: 2,
-  },
+  profPill: { flexDirection: "row", alignItems: "center", alignSelf: "flex-start", paddingHorizontal: 8, paddingVertical: 3, borderRadius: 20, gap: 4, marginTop: 2 },
   profText: { fontSize: 11, fontFamily: "Inter_500Medium" },
   tagsRow: { flexDirection: "row", gap: 6, flexWrap: "wrap", marginTop: 4 },
   tag: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 20 },

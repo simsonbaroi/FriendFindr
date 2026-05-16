@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import {
   View,
   Text,
@@ -16,7 +16,7 @@ import { Feather } from "@expo/vector-icons";
 import { useColors } from "@/hooks/useColors";
 import { useAuth } from "@/context/AuthContext";
 import { subscribeToChats, Chat } from "@/services/chatService";
-import { getUserProfile } from "@/services/userService";
+import { getUserProfiles } from "@/services/userService";
 import { UserProfile } from "@/context/AuthContext";
 import { Avatar } from "@/components/Avatar";
 
@@ -45,19 +45,33 @@ export default function ChatsScreen() {
   const [chatItems, setChatItems] = useState<ChatItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  // Track which profiles we've already fetched to avoid redundant work
+  const fetchedUids = useRef(new Set<string>());
 
   const topPad = Platform.OS === "web" ? 67 : insets.top;
 
   useEffect(() => {
     if (!user) return;
     const unsub = subscribeToChats(user.uid, async (chats) => {
-      const items = await Promise.all(
+      // Only fetch profiles for users we haven't loaded yet
+      const neededUids = chats
+        .map((chat) => chat.participants.find((p) => p !== user.uid) ?? "")
+        .filter((uid) => uid && !fetchedUids.current.has(uid));
+
+      if (neededUids.length > 0) {
+        neededUids.forEach((uid) => fetchedUids.current.add(uid));
+        await getUserProfiles(neededUids); // warms the cache
+      }
+
+      // Now build items from cache (synchronous after warm)
+      const items: ChatItem[] = await Promise.all(
         chats.map(async (chat) => {
           const otherUid = chat.participants.find((p) => p !== user.uid) ?? "";
-          const otherUser = otherUid ? await getUserProfile(otherUid) : null;
-          return { chat, otherUser };
+          const profiles = otherUid ? await getUserProfiles([otherUid]) : new Map();
+          return { chat, otherUser: profiles.get(otherUid) ?? null };
         })
       );
+
       setChatItems(items);
       setLoading(false);
       setRefreshing(false);
@@ -115,33 +129,13 @@ export default function ChatsScreen() {
             </View>
           }
           renderItem={({ item }) => (
-            <TouchableOpacity
-              style={[styles.chatRow, { backgroundColor: colors.card, borderColor: colors.border }]}
+            <ChatRow
+              item={item}
+              colors={colors}
               onPress={() =>
                 router.push({ pathname: "/chat/[chatId]", params: { chatId: item.chat.id } })
               }
-              activeOpacity={0.75}
-            >
-              <Avatar
-                uri={item.otherUser?.photoURL}
-                name={item.otherUser?.displayName ?? "?"}
-                size={54}
-              />
-              <View style={styles.chatInfo}>
-                <View style={styles.chatTopRow}>
-                  <Text style={[styles.chatName, { color: colors.foreground }]} numberOfLines={1}>
-                    {item.otherUser?.displayName ?? "Unknown"}
-                  </Text>
-                  <Text style={[styles.chatTime, { color: colors.mutedForeground }]}>
-                    {formatTime(item.chat.lastMessageAt)}
-                  </Text>
-                </View>
-                <Text style={[styles.lastMsg, { color: colors.mutedForeground }]} numberOfLines={1}>
-                  {item.chat.lastMessage || "Say hello 👋"}
-                </Text>
-              </View>
-              <Feather name="chevron-right" size={16} color={colors.border} />
-            </TouchableOpacity>
+            />
           )}
         />
       )}
@@ -149,48 +143,55 @@ export default function ChatsScreen() {
   );
 }
 
+const ChatRow = React.memo(function ChatRow({
+  item,
+  colors,
+  onPress,
+}: {
+  item: ChatItem;
+  colors: any;
+  onPress: () => void;
+}) {
+  return (
+    <TouchableOpacity
+      style={[styles.chatRow, { backgroundColor: colors.card, borderColor: colors.border }]}
+      onPress={onPress}
+      activeOpacity={0.75}
+    >
+      <Avatar uri={item.otherUser?.photoURL} name={item.otherUser?.displayName ?? "?"} size={54} />
+      <View style={styles.chatInfo}>
+        <View style={styles.chatTopRow}>
+          <Text style={[styles.chatName, { color: colors.foreground }]} numberOfLines={1}>
+            {item.otherUser?.displayName ?? "Unknown"}
+          </Text>
+          <Text style={[styles.chatTime, { color: colors.mutedForeground }]}>
+            {formatTime(item.chat.lastMessageAt)}
+          </Text>
+        </View>
+        <Text style={[styles.lastMsg, { color: colors.mutedForeground }]} numberOfLines={1}>
+          {item.chat.lastMessage || "Say hello 👋"}
+        </Text>
+      </View>
+      <Feather name="chevron-right" size={16} color={colors.border} />
+    </TouchableOpacity>
+  );
+});
+
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  header: {
-    paddingHorizontal: 20,
-    paddingBottom: 14,
-    borderBottomWidth: 1,
-  },
+  header: { paddingHorizontal: 20, paddingBottom: 14, borderBottomWidth: 1 },
   title: { fontSize: 22, fontFamily: "Inter_700Bold" },
   list: { padding: 16, gap: 10 },
   center: { flex: 1, alignItems: "center", justifyContent: "center" },
   emptyBox: { alignItems: "center", paddingTop: 60, gap: 12, paddingHorizontal: 24 },
-  emptyIcon: {
-    width: 64,
-    height: 64,
-    borderRadius: 20,
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: 4,
-  },
+  emptyIcon: { width: 64, height: 64, borderRadius: 20, alignItems: "center", justifyContent: "center", marginBottom: 4 },
   emptyTitle: { fontSize: 18, fontFamily: "Inter_600SemiBold" },
   emptySub: { fontSize: 14, fontFamily: "Inter_400Regular", textAlign: "center", lineHeight: 20 },
-  cta: {
-    marginTop: 8,
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    borderRadius: 12,
-  },
+  cta: { marginTop: 8, paddingHorizontal: 20, paddingVertical: 12, borderRadius: 12 },
   ctaText: { color: "#fff", fontSize: 14, fontFamily: "Inter_600SemiBold" },
-  chatRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    padding: 14,
-    borderRadius: 16,
-    borderWidth: 1,
-    gap: 12,
-  },
+  chatRow: { flexDirection: "row", alignItems: "center", padding: 14, borderRadius: 16, borderWidth: 1, gap: 12 },
   chatInfo: { flex: 1, gap: 4 },
-  chatTopRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
+  chatTopRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   chatName: { fontSize: 15, fontFamily: "Inter_600SemiBold", flex: 1 },
   chatTime: { fontSize: 12, fontFamily: "Inter_400Regular" },
   lastMsg: { fontSize: 13, fontFamily: "Inter_400Regular" },

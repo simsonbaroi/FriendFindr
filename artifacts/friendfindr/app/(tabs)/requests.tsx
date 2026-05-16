@@ -25,7 +25,7 @@ import {
   cancelRequest,
   ContactRequest,
 } from "@/services/requestService";
-import { getUserProfile } from "@/services/userService";
+import { getUserProfiles } from "@/services/userService";
 import { UserProfile } from "@/context/AuthContext";
 import { Avatar } from "@/components/Avatar";
 
@@ -47,19 +47,24 @@ export default function RequestsScreen() {
 
   const topPad = Platform.OS === "web" ? 67 : insets.top;
 
-  const loadRequests = useCallback(async () => {
+  const loadRequests = useCallback(async (quiet = false) => {
     if (!user) return;
+    if (!quiet) setLoading(true);
     try {
       const [inc, snt] = await Promise.all([
         getIncomingRequests(user.uid),
         getSentRequests(user.uid),
       ]);
-      const [incWithUsers, sntWithUsers] = await Promise.all([
-        Promise.all(inc.map(async (r) => ({ request: r, user: await getUserProfile(r.fromUid) }))),
-        Promise.all(snt.map(async (r) => ({ request: r, user: await getUserProfile(r.toUid) }))),
-      ]);
-      setIncoming(incWithUsers);
-      setSent(sntWithUsers);
+
+      // Batch-fetch all needed profiles in a single parallel round
+      const allUids = [
+        ...inc.map((r) => r.fromUid),
+        ...snt.map((r) => r.toUid),
+      ];
+      const profiles = await getUserProfiles(allUids);
+
+      setIncoming(inc.map((r) => ({ request: r, user: profiles.get(r.fromUid) ?? null })));
+      setSent(snt.map((r) => ({ request: r, user: profiles.get(r.toUid) ?? null })));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -70,10 +75,16 @@ export default function RequestsScreen() {
 
   const onRefresh = () => { setRefreshing(true); loadRequests(); };
 
+  // Optimistic local state update — removes item immediately, syncs in background
+  const removeFromIncoming = (reqId: string) =>
+    setIncoming((prev) => prev.filter((i) => i.request.id !== reqId));
+  const removeFromSent = (reqId: string) =>
+    setSent((prev) => prev.filter((i) => i.request.id !== reqId));
+
   const handleApprove = async (req: ContactRequest) => {
+    removeFromIncoming(req.id);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     await approveRequest(req.fromUid, req.toUid);
-    await loadRequests();
   };
 
   const handleReject = (req: ContactRequest) => {
@@ -83,8 +94,8 @@ export default function RequestsScreen() {
         text: "Decline",
         style: "destructive",
         onPress: async () => {
+          removeFromIncoming(req.id);
           await rejectRequest(req.fromUid, req.toUid);
-          await loadRequests();
         },
       },
     ]);
@@ -97,8 +108,8 @@ export default function RequestsScreen() {
         text: "Cancel Request",
         style: "destructive",
         onPress: async () => {
+          removeFromSent(req.id);
           await cancelRequest(req.fromUid, req.toUid);
-          await loadRequests();
         },
       },
     ]);
@@ -140,12 +151,7 @@ export default function RequestsScreen() {
                   {t === "incoming" ? "Incoming" : "Sent"}
                 </Text>
                 {count > 0 && (
-                  <View
-                    style={[
-                      styles.badge,
-                      { backgroundColor: active ? colors.primary : colors.mutedForeground },
-                    ]}
-                  >
+                  <View style={[styles.badge, { backgroundColor: active ? colors.primary : colors.mutedForeground }]}>
                     <Text style={styles.badgeText}>{count}</Text>
                   </View>
                 )}
@@ -166,7 +172,9 @@ export default function RequestsScreen() {
           contentContainerStyle={[styles.list, { paddingBottom: 120 }]}
           scrollEnabled={items.length > 0}
           showsVerticalScrollIndicator={false}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />
+          }
           ListEmptyComponent={
             <View style={styles.emptyBox}>
               <View style={[styles.emptyIcon, { backgroundColor: colors.muted }]}>
@@ -206,7 +214,7 @@ export default function RequestsScreen() {
   );
 }
 
-function RequestCard({
+const RequestCard = React.memo(function RequestCard({
   item,
   tab,
   onApprove,
@@ -274,22 +282,13 @@ function RequestCard({
       )}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  header: {
-    paddingHorizontal: 20,
-    paddingBottom: 14,
-    borderBottomWidth: 1,
-    gap: 14,
-  },
+  header: { paddingHorizontal: 20, paddingBottom: 14, borderBottomWidth: 1, gap: 14 },
   title: { fontSize: 22, fontFamily: "Inter_700Bold" },
-  tabs: {
-    flexDirection: "row",
-    borderRadius: 12,
-    padding: 3,
-  },
+  tabs: { flexDirection: "row", borderRadius: 12, padding: 3 },
   tabBtn: {
     flex: 1,
     flexDirection: "row",
@@ -312,31 +311,12 @@ const styles = StyleSheet.create({
   list: { padding: 16, gap: 10 },
   center: { flex: 1, alignItems: "center", justifyContent: "center" },
   emptyBox: { alignItems: "center", paddingTop: 60, gap: 12, paddingHorizontal: 24 },
-  emptyIcon: {
-    width: 60,
-    height: 60,
-    borderRadius: 18,
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: 4,
-  },
+  emptyIcon: { width: 60, height: 60, borderRadius: 18, alignItems: "center", justifyContent: "center", marginBottom: 4 },
   emptyTitle: { fontSize: 18, fontFamily: "Inter_600SemiBold" },
   emptySub: { fontSize: 14, fontFamily: "Inter_400Regular", textAlign: "center", lineHeight: 20 },
-  searchCta: {
-    marginTop: 8,
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    borderRadius: 12,
-  },
+  searchCta: { marginTop: 8, paddingHorizontal: 20, paddingVertical: 12, borderRadius: 12 },
   searchCtaText: { color: "#fff", fontSize: 14, fontFamily: "Inter_600SemiBold" },
-  card: {
-    flexDirection: "row",
-    alignItems: "center",
-    padding: 14,
-    borderRadius: 16,
-    borderWidth: 1,
-    gap: 12,
-  },
+  card: { flexDirection: "row", alignItems: "center", padding: 14, borderRadius: 16, borderWidth: 1, gap: 12 },
   cardLeft: { flexDirection: "row", alignItems: "center", flex: 1, gap: 12 },
   cardInfo: { flex: 1, gap: 2 },
   cardName: { fontSize: 15, fontFamily: "Inter_600SemiBold" },
@@ -344,25 +324,8 @@ const styles = StyleSheet.create({
   profRow: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 2 },
   cardProf: { fontSize: 12, fontFamily: "Inter_400Regular" },
   actions: { flexDirection: "row", gap: 8 },
-  approveBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  rejectBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  cancelPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 20,
-    borderWidth: 1,
-  },
+  approveBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
+  rejectBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
+  cancelPill: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 20, borderWidth: 1 },
   cancelText: { fontSize: 13, fontFamily: "Inter_500Medium" },
 });
