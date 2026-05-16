@@ -1,11 +1,11 @@
-import { initializeApp, getApps } from "firebase/app";
-import { getAuth } from "firebase/auth";
+import { initializeApp, getApps, getApp } from "firebase/app";
 import {
-  initializeFirestore,
-  persistentLocalCache,
-  persistentMultipleTabManager,
-  getFirestore,
-} from "firebase/firestore";
+  initializeAuth,
+  getAuth,
+  getReactNativePersistence,
+} from "firebase/auth";
+import { getFirestore } from "firebase/firestore";
+import ReactNativeAsyncStorage from "@react-native-async-storage/async-storage";
 import { Platform } from "react-native";
 
 const firebaseConfig = {
@@ -17,27 +17,28 @@ const firebaseConfig = {
   appId: process.env.EXPO_PUBLIC_FIREBASE_APP_ID,
 };
 
-const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
+// Initialize Firebase app (guard against hot-reload double init)
+const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
 
-export const auth = getAuth(app);
-
-// Enable persistent local disk cache on native; fallback to memory on web.
-// This means repeat reads are served instantly from disk instead of the network.
-let db: ReturnType<typeof getFirestore>;
+// Auth — use AsyncStorage persistence on native so the session survives app restarts.
+// On web, fall back to getAuth which uses localStorage automatically.
+let auth: ReturnType<typeof getAuth>;
 try {
   if (Platform.OS !== "web") {
-    db = initializeFirestore(app, {
-      localCache: persistentLocalCache({
-        tabManager: persistentMultipleTabManager(),
-      }),
+    auth = initializeAuth(app, {
+      persistence: getReactNativePersistence(ReactNativeAsyncStorage),
     });
   } else {
-    db = getFirestore(app);
+    auth = getAuth(app);
   }
 } catch {
-  // Already initialized
-  db = getFirestore(app);
+  // Already initialized on hot reload
+  auth = getAuth(app);
 }
 
-export { db };
+// Firestore — plain getFirestore works on all platforms.
+// The in-memory profile cache in userService handles repeat-read performance.
+const db = getFirestore(app);
+
+export { auth, db };
 export default app;
