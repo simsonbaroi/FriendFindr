@@ -7,6 +7,8 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Platform,
+  RefreshControl,
+  StatusBar,
 } from "react-native";
 import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -27,12 +29,11 @@ function formatTime(ts: any): string {
   if (!ts) return "";
   const date = ts.toDate ? ts.toDate() : new Date(ts);
   const now = new Date();
-  const diffDays = Math.floor((now.getTime() - date.getTime()) / 86400000);
-  if (diffDays === 0) {
-    return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  } else if (diffDays === 1) {
-    return "Yesterday";
-  }
+  const diffMs = now.getTime() - date.getTime();
+  const diffDays = Math.floor(diffMs / 86400000);
+  if (diffDays === 0) return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (diffDays === 1) return "Yesterday";
+  if (diffDays < 7) return date.toLocaleDateString([], { weekday: "short" });
   return date.toLocaleDateString([], { month: "short", day: "numeric" });
 }
 
@@ -43,6 +44,7 @@ export default function ChatsScreen() {
 
   const [chatItems, setChatItems] = useState<ChatItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
 
   const topPad = Platform.OS === "web" ? 67 : insets.top;
 
@@ -58,16 +60,19 @@ export default function ChatsScreen() {
       );
       setChatItems(items);
       setLoading(false);
+      setRefreshing(false);
     });
     return unsub;
   }, [user]);
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <StatusBar barStyle={colors.statusBar} />
+
       <View
         style={[
           styles.header,
-          { paddingTop: topPad + 16, borderBottomColor: colors.border, backgroundColor: colors.background },
+          { paddingTop: topPad + 12, borderBottomColor: colors.border, backgroundColor: colors.background },
         ]}
       >
         <Text style={[styles.title, { color: colors.foreground }]}>Messages</Text>
@@ -81,15 +86,32 @@ export default function ChatsScreen() {
         <FlatList
           data={chatItems}
           keyExtractor={(item) => item.chat.id}
-          contentContainerStyle={styles.list}
-          scrollEnabled={!!chatItems.length}
+          contentContainerStyle={[styles.list, { paddingBottom: 120 }]}
+          scrollEnabled={chatItems.length > 0}
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => setRefreshing(true)}
+              tintColor={colors.primary}
+            />
+          }
           ListEmptyComponent={
             <View style={styles.emptyBox}>
-              <Feather name="message-circle" size={44} color={colors.primary + "44"} />
+              <View style={[styles.emptyIcon, { backgroundColor: colors.primary + "15" }]}>
+                <Feather name="message-circle" size={28} color={colors.primary} />
+              </View>
               <Text style={[styles.emptyTitle, { color: colors.foreground }]}>No messages yet</Text>
               <Text style={[styles.emptySub, { color: colors.mutedForeground }]}>
-                Approve a connection request to start chatting
+                Once you and another user both accept each other's connection requests, you'll be
+                able to chat here.
               </Text>
+              <TouchableOpacity
+                style={[styles.cta, { backgroundColor: colors.primary }]}
+                onPress={() => router.push("/(tabs)/home")}
+              >
+                <Text style={styles.ctaText}>Find people to connect with</Text>
+              </TouchableOpacity>
             </View>
           }
           renderItem={({ item }) => (
@@ -103,7 +125,7 @@ export default function ChatsScreen() {
               <Avatar
                 uri={item.otherUser?.photoURL}
                 name={item.otherUser?.displayName ?? "?"}
-                size={52}
+                size={54}
               />
               <View style={styles.chatInfo}>
                 <View style={styles.chatTopRow}>
@@ -115,9 +137,10 @@ export default function ChatsScreen() {
                   </Text>
                 </View>
                 <Text style={[styles.lastMsg, { color: colors.mutedForeground }]} numberOfLines={1}>
-                  {item.chat.lastMessage || "Say hello!"}
+                  {item.chat.lastMessage || "Say hello 👋"}
                 </Text>
               </View>
+              <Feather name="chevron-right" size={16} color={colors.border} />
             </TouchableOpacity>
           )}
         />
@@ -130,26 +153,44 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   header: {
     paddingHorizontal: 20,
-    paddingBottom: 16,
+    paddingBottom: 14,
     borderBottomWidth: 1,
   },
   title: { fontSize: 22, fontFamily: "Inter_700Bold" },
-  list: { padding: 16, paddingBottom: 100 },
+  list: { padding: 16, gap: 10 },
   center: { flex: 1, alignItems: "center", justifyContent: "center" },
-  emptyBox: { alignItems: "center", paddingTop: 80, gap: 12, paddingHorizontal: 24 },
+  emptyBox: { alignItems: "center", paddingTop: 60, gap: 12, paddingHorizontal: 24 },
+  emptyIcon: {
+    width: 64,
+    height: 64,
+    borderRadius: 20,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 4,
+  },
   emptyTitle: { fontSize: 18, fontFamily: "Inter_600SemiBold" },
-  emptySub: { fontSize: 14, fontFamily: "Inter_400Regular", textAlign: "center" },
+  emptySub: { fontSize: 14, fontFamily: "Inter_400Regular", textAlign: "center", lineHeight: 20 },
+  cta: {
+    marginTop: 8,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderRadius: 12,
+  },
+  ctaText: { color: "#fff", fontSize: 14, fontFamily: "Inter_600SemiBold" },
   chatRow: {
     flexDirection: "row",
     alignItems: "center",
     padding: 14,
-    borderRadius: 14,
+    borderRadius: 16,
     borderWidth: 1,
-    marginBottom: 10,
     gap: 12,
   },
   chatInfo: { flex: 1, gap: 4 },
-  chatTopRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  chatTopRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
   chatName: { fontSize: 15, fontFamily: "Inter_600SemiBold", flex: 1 },
   chatTime: { fontSize: 12, fontFamily: "Inter_400Regular" },
   lastMsg: { fontSize: 13, fontFamily: "Inter_400Regular" },

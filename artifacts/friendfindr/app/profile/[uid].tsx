@@ -8,7 +8,9 @@ import {
   TouchableOpacity,
   Alert,
   Platform,
+  StatusBar,
 } from "react-native";
+import { LinearGradient } from "expo-linear-gradient";
 import { useLocalSearchParams, router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
@@ -46,50 +48,59 @@ export default function UserProfileScreen() {
   const load = async () => {
     if (!uid || !currentUser) return;
     setLoading(true);
-    const [p, status] = await Promise.all([
-      getUserProfile(uid),
-      getRequestStatus(currentUser.uid, uid),
-    ]);
-    setProfile(p);
-    setReqStatus(status.status);
-    setReqDirection(status.direction);
-    setLoading(false);
+    try {
+      const [p, status] = await Promise.all([
+        getUserProfile(uid),
+        getRequestStatus(currentUser.uid, uid),
+      ]);
+      setProfile(p);
+      setReqStatus(status.status);
+      setReqDirection(status.direction);
+    } finally {
+      setLoading(false);
+    }
   };
 
-  useEffect(() => {
-    load();
-  }, [uid]);
+  useEffect(() => { load(); }, [uid]);
 
-  const handleSendRequest = async () => {
+  const handleSend = async () => {
     if (!currentUser || !uid) return;
     setActionLoading(true);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    await sendRequest(currentUser.uid, uid);
-    await load();
-    setActionLoading(false);
+    try {
+      await sendRequest(currentUser.uid, uid);
+      await load();
+    } finally {
+      setActionLoading(false);
+    }
   };
 
   const handleCancel = async () => {
     if (!currentUser || !uid) return;
     setActionLoading(true);
-    await cancelRequest(currentUser.uid, uid);
-    await load();
-    setActionLoading(false);
+    try {
+      await cancelRequest(currentUser.uid, uid);
+      await load();
+    } finally {
+      setActionLoading(false);
+    }
   };
 
   const handleApprove = async () => {
     if (!currentUser || !uid) return;
     setActionLoading(true);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    await approveRequest(uid, currentUser.uid);
-    await load();
-    setActionLoading(false);
+    try {
+      await approveRequest(uid, currentUser.uid);
+      await load();
+    } finally {
+      setActionLoading(false);
+    }
   };
 
   const handleOpenChat = () => {
     if (!currentUser || !uid) return;
-    const chatId = chatIdFor(currentUser.uid, uid);
-    router.push({ pathname: "/chat/[chatId]", params: { chatId } });
+    router.push({ pathname: "/chat/[chatId]", params: { chatId: chatIdFor(currentUser.uid, uid) } });
   };
 
   const renderAction = () => {
@@ -97,26 +108,40 @@ export default function UserProfileScreen() {
 
     if (reqStatus === "approved") {
       return (
-        <PrimaryButton label="Open Chat" onPress={handleOpenChat} />
+        <View style={styles.actionArea}>
+          <PrimaryButton label="Open Chat" onPress={handleOpenChat} />
+          <View style={[styles.connectedBadge, { backgroundColor: colors.success + "15", borderColor: colors.success + "30" }]}>
+            <Feather name="check-circle" size={15} color={colors.success} />
+            <Text style={[styles.connectedText, { color: colors.success }]}>You're connected</Text>
+          </View>
+        </View>
       );
     }
+
     if (reqStatus === "pending" && reqDirection === "sent") {
       return (
-        <PrimaryButton
-          label="Cancel Request"
-          onPress={handleCancel}
-          loading={actionLoading}
-          variant="ghost"
-        />
+        <View style={styles.actionArea}>
+          <View style={[styles.pendingBadge, { backgroundColor: colors.warning + "15", borderColor: colors.warning + "30" }]}>
+            <Feather name="clock" size={15} color={colors.warning} />
+            <Text style={[styles.pendingText, { color: colors.warning }]}>Request sent — awaiting response</Text>
+          </View>
+          <PrimaryButton label="Cancel Request" onPress={handleCancel} loading={actionLoading} variant="ghost" />
+        </View>
       );
     }
+
     if (reqStatus === "pending" && reqDirection === "received") {
       return (
-        <View style={{ gap: 10 }}>
+        <View style={styles.actionArea}>
+          <View style={[styles.pendingBadge, { backgroundColor: colors.primary + "15", borderColor: colors.primary + "30" }]}>
+            <Feather name="user-plus" size={15} color={colors.primary} />
+            <Text style={[styles.pendingText, { color: colors.primary }]}>This person wants to connect with you</Text>
+          </View>
           <PrimaryButton label="Accept Request" onPress={handleApprove} loading={actionLoading} />
           <PrimaryButton
             label="Decline"
             onPress={async () => {
+              if (!currentUser || !uid) return;
               await rejectRequest(uid, currentUser.uid);
               load();
             }}
@@ -125,12 +150,18 @@ export default function UserProfileScreen() {
         </View>
       );
     }
+
     return (
-      <PrimaryButton
-        label="Send Connection Request"
-        onPress={handleSendRequest}
-        loading={actionLoading}
-      />
+      <View style={styles.actionArea}>
+        <PrimaryButton
+          label="Send Connection Request"
+          onPress={handleSend}
+          loading={actionLoading}
+        />
+        <Text style={[styles.actionNote, { color: colors.mutedForeground }]}>
+          A request will be sent privately — they won't see your contact info
+        </Text>
+      </View>
     );
   };
 
@@ -145,93 +176,117 @@ export default function UserProfileScreen() {
   if (!profile) {
     return (
       <View style={[styles.center, { backgroundColor: colors.background }]}>
-        <Text style={{ color: colors.mutedForeground }}>User not found</Text>
+        <Feather name="user-x" size={40} color={colors.mutedForeground} />
+        <Text style={[styles.notFound, { color: colors.mutedForeground }]}>User not found</Text>
+        <TouchableOpacity onPress={() => router.back()}>
+          <Text style={[styles.backLink, { color: colors.primary }]}>Go back</Text>
+        </TouchableOpacity>
       </View>
     );
   }
 
   return (
-    <ScrollView style={[styles.container, { backgroundColor: colors.background }]}>
-      {/* Back */}
-      <TouchableOpacity
-        style={[styles.backBtn, { top: topPad + 8 }]}
-        onPress={() => router.back()}
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
+      <StatusBar barStyle="light-content" />
+      <ScrollView
+        style={styles.container}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingBottom: 60 }}
       >
-        <Feather name="arrow-left" size={22} color={colors.foreground} />
-      </TouchableOpacity>
+        {/* Hero */}
+        <LinearGradient
+          colors={["#0A1628", "#0F2040"]}
+          style={[styles.hero, { paddingTop: topPad + 8 }]}
+        >
+          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+            <Feather name="arrow-left" size={22} color="rgba(255,255,255,0.8)" />
+          </TouchableOpacity>
 
-      <View style={[styles.hero, { paddingTop: topPad + 56, backgroundColor: colors.card, borderBottomColor: colors.border }]}>
-        <Avatar uri={profile.photoURL} name={profile.displayName} size={88} />
-        <Text style={[styles.name, { color: colors.foreground }]}>{profile.displayName}</Text>
-        <Text style={[styles.username, { color: colors.mutedForeground }]}>@{profile.username}</Text>
-        {!!profile.profession && (
-          <View style={[styles.profTag, { backgroundColor: colors.primary + "18" }]}>
-            <Text style={[styles.profText, { color: colors.primary }]}>{profile.profession}</Text>
+          <View style={styles.heroContent}>
+            <Avatar uri={profile.photoURL} name={profile.displayName} size={88} />
+            <Text style={styles.heroName}>{profile.displayName}</Text>
+            <Text style={styles.heroUsername}>@{profile.username}</Text>
+            {!!profile.profession && (
+              <View style={styles.profPill}>
+                <Feather name="briefcase" size={11} color="rgba(255,255,255,0.7)" />
+                <Text style={styles.profPillText}>{profile.profession}</Text>
+              </View>
+            )}
           </View>
-        )}
-      </View>
+        </LinearGradient>
 
-      <View style={styles.body}>
-        {/* Privacy badge */}
-        <View style={[styles.privacyRow, { backgroundColor: colors.success + "12", borderColor: colors.success + "25" }]}>
-          <Feather name="shield" size={14} color={colors.success} />
-          <Text style={[styles.privacyText, { color: colors.success }]}>
-            Contact info stays private until you both connect
-          </Text>
+        <View style={styles.body}>
+          {/* Privacy badge */}
+          <View style={[styles.privacyBadge, { backgroundColor: colors.success + "12", borderColor: colors.success + "25" }]}>
+            <Feather name="shield" size={14} color={colors.success} />
+            <Text style={[styles.privacyText, { color: colors.success }]}>
+              Contact info stays private until you both connect
+            </Text>
+          </View>
+
+          {/* Bio */}
+          {!!profile.bio && (
+            <View style={[styles.infoCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <Text style={[styles.infoLabel, { color: colors.mutedForeground }]}>About</Text>
+              <Text style={[styles.infoText, { color: colors.foreground }]}>{profile.bio}</Text>
+            </View>
+          )}
+
+          {/* Tags */}
+          {profile.tags?.length > 0 && (
+            <View style={[styles.infoCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <Text style={[styles.infoLabel, { color: colors.mutedForeground }]}>Interests</Text>
+              <View style={styles.tagsRow}>
+                {profile.tags.map((t) => (
+                  <View key={t} style={[styles.tag, { backgroundColor: colors.primary + "12" }]}>
+                    <Text style={[styles.tagText, { color: colors.primary }]}>{t}</Text>
+                  </View>
+                ))}
+              </View>
+            </View>
+          )}
+
+          {/* Country */}
+          {!!profile.country && (
+            <View style={[styles.infoCard, { backgroundColor: colors.card, borderColor: colors.border, flexDirection: "row", alignItems: "center", gap: 10 }]}>
+              <Feather name="map-pin" size={16} color={colors.mutedForeground} />
+              <Text style={[styles.infoText, { color: colors.foreground }]}>{profile.country}</Text>
+            </View>
+          )}
+
+          {/* Action */}
+          {renderAction()}
         </View>
-
-        {!!profile.bio && (
-          <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-            <Text style={[styles.cardLabel, { color: colors.mutedForeground }]}>About</Text>
-            <Text style={[styles.cardText, { color: colors.foreground }]}>{profile.bio}</Text>
-          </View>
-        )}
-
-        {profile.tags?.length > 0 && (
-          <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-            <Text style={[styles.cardLabel, { color: colors.mutedForeground }]}>Interests</Text>
-            <View style={styles.tagsRow}>
-              {profile.tags.map((t) => (
-                <View key={t} style={[styles.tag, { backgroundColor: colors.secondary }]}>
-                  <Text style={[styles.tagText, { color: colors.primary }]}>{t}</Text>
-                </View>
-              ))}
-            </View>
-          </View>
-        )}
-
-        {!!profile.country && (
-          <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-            <Text style={[styles.cardLabel, { color: colors.mutedForeground }]}>Location</Text>
-            <View style={styles.row}>
-              <Feather name="map-pin" size={14} color={colors.mutedForeground} />
-              <Text style={[styles.cardText, { color: colors.foreground }]}>{profile.country}</Text>
-            </View>
-          </View>
-        )}
-
-        {renderAction()}
-      </View>
-    </ScrollView>
+      </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  center: { flex: 1, alignItems: "center", justifyContent: "center" },
-  backBtn: { position: "absolute", left: 16, zIndex: 10, padding: 8 },
+  center: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12 },
+  notFound: { fontSize: 16, fontFamily: "Inter_400Regular" },
+  backLink: { fontSize: 14, fontFamily: "Inter_500Medium" },
   hero: {
-    alignItems: "center",
-    paddingBottom: 24,
-    borderBottomWidth: 1,
-    gap: 8,
+    paddingHorizontal: 20,
+    paddingBottom: 28,
   },
-  name: { fontSize: 22, fontFamily: "Inter_700Bold" },
-  username: { fontSize: 14, fontFamily: "Inter_400Regular" },
-  profTag: { paddingHorizontal: 12, paddingVertical: 5, borderRadius: 20 },
-  profText: { fontSize: 13, fontFamily: "Inter_500Medium" },
-  body: { padding: 20, gap: 14 },
-  privacyRow: {
+  backBtn: { padding: 4, marginBottom: 16, alignSelf: "flex-start" },
+  heroContent: { alignItems: "center", gap: 8 },
+  heroName: { fontSize: 22, fontFamily: "Inter_700Bold", color: "#FFFFFF" },
+  heroUsername: { fontSize: 14, fontFamily: "Inter_400Regular", color: "rgba(255,255,255,0.6)" },
+  profPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: "rgba(255,255,255,0.12)",
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 20,
+  },
+  profPillText: { fontSize: 13, fontFamily: "Inter_500Medium", color: "rgba(255,255,255,0.8)" },
+  body: { padding: 20, gap: 12 },
+  privacyBadge: {
     flexDirection: "row",
     alignItems: "center",
     padding: 12,
@@ -239,12 +294,36 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     gap: 8,
   },
-  privacyText: { fontSize: 12, fontFamily: "Inter_500Medium", flex: 1 },
-  card: { padding: 16, borderRadius: 14, borderWidth: 1, gap: 8 },
-  cardLabel: { fontSize: 12, fontFamily: "Inter_600SemiBold", textTransform: "uppercase", letterSpacing: 0.5 },
-  cardText: { fontSize: 15, fontFamily: "Inter_400Regular", lineHeight: 22 },
+  privacyText: { fontSize: 13, fontFamily: "Inter_500Medium", flex: 1 },
+  infoCard: { padding: 16, borderRadius: 14, borderWidth: 1, gap: 8 },
+  infoLabel: {
+    fontSize: 11,
+    fontFamily: "Inter_600SemiBold",
+    textTransform: "uppercase",
+    letterSpacing: 0.5,
+  },
+  infoText: { fontSize: 15, fontFamily: "Inter_400Regular", lineHeight: 22 },
   tagsRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   tag: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 20 },
   tagText: { fontSize: 12, fontFamily: "Inter_500Medium" },
-  row: { flexDirection: "row", alignItems: "center", gap: 6 },
+  actionArea: { gap: 10, marginTop: 4 },
+  connectedBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    gap: 8,
+  },
+  connectedText: { fontSize: 13, fontFamily: "Inter_500Medium" },
+  pendingBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    gap: 8,
+  },
+  pendingText: { fontSize: 13, fontFamily: "Inter_500Medium", flex: 1 },
+  actionNote: { fontSize: 12, fontFamily: "Inter_400Regular", textAlign: "center" },
 });

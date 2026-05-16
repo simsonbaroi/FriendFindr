@@ -20,7 +20,7 @@ export function UserCard({ user, onPress, rightElement }: UserCardProps) {
       onPress={onPress}
       activeOpacity={0.75}
     >
-      <Avatar uri={user.photoURL} name={user.displayName} size={50} />
+      <Avatar uri={user.photoURL} name={user.displayName} size={52} />
       <View style={styles.info}>
         <Text style={[styles.name, { color: colors.foreground }]} numberOfLines={1}>
           {user.displayName}
@@ -34,15 +34,25 @@ export function UserCard({ user, onPress, rightElement }: UserCardProps) {
           </Text>
         )}
         {!!user.profession && (
-          <View style={styles.tagRow}>
-            <View style={[styles.tag, { backgroundColor: colors.secondary }]}>
-              <Text style={[styles.tagText, { color: colors.primary }]}>{user.profession}</Text>
-            </View>
+          <View style={[styles.profPill, { backgroundColor: colors.primary + "12" }]}>
+            <Feather name="briefcase" size={10} color={colors.primary} />
+            <Text style={[styles.profText, { color: colors.primary }]} numberOfLines={1}>
+              {user.profession}
+            </Text>
+          </View>
+        )}
+        {user.tags?.length > 0 && (
+          <View style={styles.tagsRow}>
+            {user.tags.slice(0, 3).map((t) => (
+              <View key={t} style={[styles.tag, { backgroundColor: colors.muted }]}>
+                <Text style={[styles.tagText, { color: colors.mutedForeground }]}>{t}</Text>
+              </View>
+            ))}
           </View>
         )}
       </View>
       {rightElement ?? (
-        <Feather name="chevron-right" size={18} color={colors.mutedForeground} />
+        <Feather name="chevron-right" size={17} color={colors.border} />
       )}
     </TouchableOpacity>
   );
@@ -53,39 +63,26 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     padding: 14,
-    borderRadius: 14,
+    borderRadius: 16,
     borderWidth: 1,
-    marginBottom: 10,
     gap: 12,
   },
-  info: {
-    flex: 1,
-    gap: 2,
-  },
-  name: {
-    fontSize: 15,
-    fontFamily: "Inter_600SemiBold",
-  },
-  username: {
-    fontSize: 13,
-    fontFamily: "Inter_400Regular",
-  },
-  bio: {
-    fontSize: 13,
-    fontFamily: "Inter_400Regular",
-    marginTop: 1,
-  },
-  tagRow: {
+  info: { flex: 1, gap: 3 },
+  name: { fontSize: 15, fontFamily: "Inter_600SemiBold" },
+  username: { fontSize: 13, fontFamily: "Inter_400Regular" },
+  bio: { fontSize: 13, fontFamily: "Inter_400Regular", marginTop: 1 },
+  profPill: {
     flexDirection: "row",
-    marginTop: 4,
-  },
-  tag: {
+    alignItems: "center",
+    alignSelf: "flex-start",
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 20,
+    gap: 4,
+    marginTop: 2,
   },
-  tagText: {
-    fontSize: 11,
-    fontFamily: "Inter_500Medium",
-  },
+  profText: { fontSize: 11, fontFamily: "Inter_500Medium" },
+  tagsRow: { flexDirection: "row", gap: 6, flexWrap: "wrap", marginTop: 4 },
+  tag: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 20 },
+  tagText: { fontSize: 10, fontFamily: "Inter_400Regular" },
 });

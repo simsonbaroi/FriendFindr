@@ -8,6 +8,7 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Platform,
+  StatusBar,
 } from "react-native";
 import { useLocalSearchParams, router } from "expo-router";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
@@ -32,6 +33,7 @@ export default function ChatScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
+  const inputRef = useRef<TextInput>(null);
 
   const [messages, setMessages] = useState<Message[]>([]);
   const [otherUser, setOtherUser] = useState<UserProfile | null>(null);
@@ -49,7 +51,6 @@ export default function ChatScreen() {
     if (otherUid) {
       getUserProfile(otherUid).then(setOtherUser);
     }
-
     const unsub = subscribeToMessages(chatId, (msgs) => {
       setMessages(msgs);
       setLoading(false);
@@ -58,35 +59,58 @@ export default function ChatScreen() {
   }, [chatId, user]);
 
   const handleSend = async () => {
-    if (!text.trim() || !chatId || !user) return;
-    const msgText = text;
+    const msgText = text.trim();
+    if (!msgText || !chatId || !user) return;
     setText("");
     setSending(true);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    await sendMessage(chatId, user.uid, msgText);
-    setSending(false);
+    try {
+      await sendMessage(chatId, user.uid, msgText);
+    } finally {
+      setSending(false);
+    }
   };
 
-  const renderMessage = ({ item }: { item: Message }) => {
+  const renderMessage = ({ item, index }: { item: Message; index: number }) => {
     const isMine = item.senderId === user?.uid;
+    const nextItem = messages[index - 1]; // inverted list, so next = earlier message
+    const isGrouped = nextItem?.senderId === item.senderId;
+
     return (
       <View style={[styles.msgRow, isMine && styles.msgRowMine]}>
         {!isMine && (
-          <Avatar uri={otherUser?.photoURL} name={otherUser?.displayName ?? "?"} size={28} />
+          <View style={{ width: 28, alignItems: "center", justifyContent: "flex-end" }}>
+            {!isGrouped ? (
+              <Avatar uri={otherUser?.photoURL} name={otherUser?.displayName ?? "?"} size={26} />
+            ) : (
+              <View style={{ width: 26 }} />
+            )}
+          </View>
         )}
         <View
           style={[
             styles.bubble,
-            {
-              backgroundColor: isMine ? colors.primary : colors.card,
-              borderColor: isMine ? "transparent" : colors.border,
-            },
+            isMine
+              ? { backgroundColor: colors.primary }
+              : { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1 },
+            !isGrouped && isMine && styles.bubbleTailRight,
+            !isGrouped && !isMine && styles.bubbleTailLeft,
           ]}
         >
-          <Text style={[styles.bubbleText, { color: isMine ? colors.primaryForeground : colors.foreground }]}>
+          <Text
+            style={[
+              styles.bubbleText,
+              { color: isMine ? "#FFFFFF" : colors.foreground },
+            ]}
+          >
             {item.text}
           </Text>
-          <Text style={[styles.bubbleTime, { color: isMine ? colors.primaryForeground + "99" : colors.mutedForeground }]}>
+          <Text
+            style={[
+              styles.bubbleTime,
+              { color: isMine ? "rgba(255,255,255,0.6)" : colors.mutedForeground },
+            ]}
+          >
             {formatMsgTime(item.createdAt)}
           </Text>
         </View>
@@ -96,40 +120,44 @@ export default function ChatScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <StatusBar barStyle={colors.statusBar} />
+
       {/* Header */}
       <View
         style={[
           styles.header,
-          { paddingTop: topPad + 8, backgroundColor: colors.card, borderBottomColor: colors.border },
+          {
+            paddingTop: topPad + 8,
+            backgroundColor: colors.card,
+            borderBottomColor: colors.border,
+          },
         ]}
       >
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
           <Feather name="arrow-left" size={22} color={colors.foreground} />
         </TouchableOpacity>
-        <Avatar uri={otherUser?.photoURL} name={otherUser?.displayName ?? "?"} size={36} />
-        <View style={styles.headerInfo}>
-          <Text style={[styles.headerName, { color: colors.foreground }]} numberOfLines={1}>
-            {otherUser?.displayName ?? "…"}
-          </Text>
-          <Text style={[styles.headerSub, { color: colors.mutedForeground }]}>
-            @{otherUser?.username ?? "…"}
-          </Text>
-        </View>
+
         <TouchableOpacity
+          style={styles.headerUser}
           onPress={() =>
             otherUser &&
             router.push({ pathname: "/profile/[uid]", params: { uid: otherUser.uid } })
           }
+          activeOpacity={0.75}
         >
-          <Feather name="user" size={20} color={colors.mutedForeground} />
+          <Avatar uri={otherUser?.photoURL} name={otherUser?.displayName ?? "?"} size={36} />
+          <View>
+            <Text style={[styles.headerName, { color: colors.foreground }]} numberOfLines={1}>
+              {otherUser?.displayName ?? "…"}
+            </Text>
+            <Text style={[styles.headerUsername, { color: colors.mutedForeground }]}>
+              @{otherUser?.username ?? "…"}
+            </Text>
+          </View>
         </TouchableOpacity>
       </View>
 
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior="padding"
-        keyboardVerticalOffset={0}
-      >
+      <KeyboardAvoidingView style={styles.flex} behavior="padding" keyboardVerticalOffset={0}>
         {loading ? (
           <View style={styles.center}>
             <ActivityIndicator color={colors.primary} />
@@ -147,22 +175,28 @@ export default function ChatScreen() {
             scrollEnabled={!!messages.length}
             ListEmptyComponent={
               <View style={styles.emptyMsg}>
-                <Text style={[styles.emptyMsgText, { color: colors.mutedForeground }]}>
+                <View style={[styles.emptyMsgIcon, { backgroundColor: colors.primary + "15" }]}>
+                  <Feather name="message-circle" size={24} color={colors.primary} />
+                </View>
+                <Text style={[styles.emptyMsgText, { color: colors.foreground }]}>
                   Start the conversation
+                </Text>
+                <Text style={[styles.emptyMsgSub, { color: colors.mutedForeground }]}>
+                  Say hello to {otherUser?.displayName?.split(" ")[0] ?? "them"}!
                 </Text>
               </View>
             }
           />
         )}
 
-        {/* Input */}
+        {/* Input bar */}
         <View
           style={[
             styles.inputBar,
             {
               backgroundColor: colors.card,
               borderTopColor: colors.border,
-              paddingBottom: botPad + 8,
+              paddingBottom: botPad + 10,
             },
           ]}
         >
@@ -173,30 +207,33 @@ export default function ChatScreen() {
             ]}
           >
             <TextInput
+              ref={inputRef}
               style={[styles.textInput, { color: colors.foreground }]}
               placeholder="Message…"
               placeholderTextColor={colors.mutedForeground}
               value={text}
               onChangeText={setText}
               multiline
-              returnKeyType="send"
-              onSubmitEditing={handleSend}
+              returnKeyType="default"
             />
           </View>
           <TouchableOpacity
             style={[
               styles.sendBtn,
-              {
-                backgroundColor: text.trim() ? colors.primary : colors.muted,
-              },
+              { backgroundColor: text.trim() ? colors.primary : colors.muted },
             ]}
             onPress={handleSend}
             disabled={!text.trim() || sending}
+            activeOpacity={0.8}
           >
             {sending ? (
-              <ActivityIndicator color={colors.primaryForeground} size="small" />
+              <ActivityIndicator color="#fff" size="small" />
             ) : (
-              <Feather name="send" size={18} color={text.trim() ? colors.primaryForeground : colors.mutedForeground} />
+              <Feather
+                name="send"
+                size={18}
+                color={text.trim() ? "#fff" : colors.mutedForeground}
+              />
             )}
           </TouchableOpacity>
         </View>
@@ -217,24 +254,33 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   backBtn: { padding: 4 },
-  headerInfo: { flex: 1 },
-  headerName: { fontSize: 16, fontFamily: "Inter_600SemiBold" },
-  headerSub: { fontSize: 12, fontFamily: "Inter_400Regular" },
+  headerUser: { flex: 1, flexDirection: "row", alignItems: "center", gap: 10 },
+  headerName: { fontSize: 15, fontFamily: "Inter_600SemiBold" },
+  headerUsername: { fontSize: 12, fontFamily: "Inter_400Regular" },
   center: { flex: 1, alignItems: "center", justifyContent: "center" },
-  msgList: { padding: 16, gap: 10, flexGrow: 1 },
-  msgRow: { flexDirection: "row", alignItems: "flex-end", gap: 8, marginBottom: 4 },
+  msgList: { padding: 16, gap: 4, flexGrow: 1, paddingBottom: 8 },
+  msgRow: {
+    flexDirection: "row",
+    alignItems: "flex-end",
+    gap: 6,
+    marginBottom: 2,
+  },
   msgRowMine: { flexDirection: "row-reverse" },
   bubble: {
-    maxWidth: "75%",
-    padding: 12,
+    maxWidth: "72%",
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     borderRadius: 18,
-    borderWidth: 1,
-    gap: 4,
+    gap: 2,
   },
+  bubbleTailRight: { borderBottomRightRadius: 4 },
+  bubbleTailLeft: { borderBottomLeftRadius: 4 },
   bubbleText: { fontSize: 15, fontFamily: "Inter_400Regular", lineHeight: 21 },
   bubbleTime: { fontSize: 10, fontFamily: "Inter_400Regular", alignSelf: "flex-end" },
-  emptyMsg: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 40 },
-  emptyMsgText: { fontSize: 14, fontFamily: "Inter_400Regular" },
+  emptyMsg: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 60, gap: 10 },
+  emptyMsgIcon: { width: 56, height: 56, borderRadius: 18, alignItems: "center", justifyContent: "center" },
+  emptyMsgText: { fontSize: 16, fontFamily: "Inter_600SemiBold" },
+  emptyMsgSub: { fontSize: 14, fontFamily: "Inter_400Regular" },
   inputBar: {
     flexDirection: "row",
     alignItems: "flex-end",
@@ -250,15 +296,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 10,
     maxHeight: 120,
+    minHeight: 44,
   },
   textInput: {
     fontSize: 15,
     fontFamily: "Inter_400Regular",
   },
   sendBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: "center",
     justifyContent: "center",
   },

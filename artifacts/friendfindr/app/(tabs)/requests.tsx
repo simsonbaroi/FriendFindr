@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useCallback } from "react";
 import {
   View,
   Text,
@@ -8,6 +8,8 @@ import {
   TouchableOpacity,
   Alert,
   Platform,
+  RefreshControl,
+  StatusBar,
 } from "react-native";
 import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -41,53 +43,44 @@ export default function RequestsScreen() {
   const [sent, setSent] = useState<RequestItem[]>([]);
   const [tab, setTab] = useState<"incoming" | "sent">("incoming");
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
 
   const topPad = Platform.OS === "web" ? 67 : insets.top;
 
-  const loadRequests = async () => {
+  const loadRequests = useCallback(async () => {
     if (!user) return;
-    setLoading(true);
     try {
       const [inc, snt] = await Promise.all([
         getIncomingRequests(user.uid),
         getSentRequests(user.uid),
       ]);
       const [incWithUsers, sntWithUsers] = await Promise.all([
-        Promise.all(
-          inc.map(async (r) => ({
-            request: r,
-            user: await getUserProfile(r.fromUid),
-          }))
-        ),
-        Promise.all(
-          snt.map(async (r) => ({
-            request: r,
-            user: await getUserProfile(r.toUid),
-          }))
-        ),
+        Promise.all(inc.map(async (r) => ({ request: r, user: await getUserProfile(r.fromUid) }))),
+        Promise.all(snt.map(async (r) => ({ request: r, user: await getUserProfile(r.toUid) }))),
       ]);
       setIncoming(incWithUsers);
       setSent(sntWithUsers);
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
-  };
-
-  useEffect(() => {
-    loadRequests();
   }, [user]);
 
+  useEffect(() => { loadRequests(); }, [loadRequests]);
+
+  const onRefresh = () => { setRefreshing(true); loadRequests(); };
+
   const handleApprove = async (req: ContactRequest) => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     await approveRequest(req.fromUid, req.toUid);
     await loadRequests();
   };
 
-  const handleReject = async (req: ContactRequest) => {
-    Alert.alert("Reject request?", "This will remove the request.", [
+  const handleReject = (req: ContactRequest) => {
+    Alert.alert("Decline request?", "This will remove the connection request.", [
       { text: "Cancel", style: "cancel" },
       {
-        text: "Reject",
+        text: "Decline",
         style: "destructive",
         onPress: async () => {
           await rejectRequest(req.fromUid, req.toUid);
@@ -97,7 +90,7 @@ export default function RequestsScreen() {
     ]);
   };
 
-  const handleCancel = async (req: ContactRequest) => {
+  const handleCancel = (req: ContactRequest) => {
     Alert.alert("Cancel request?", "You can resend it later.", [
       { text: "Keep", style: "cancel" },
       {
@@ -115,31 +108,50 @@ export default function RequestsScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <View style={[styles.header, { paddingTop: topPad + 16, borderBottomColor: colors.border, backgroundColor: colors.background }]}>
+      <StatusBar barStyle={colors.statusBar} />
+
+      <View
+        style={[
+          styles.header,
+          { paddingTop: topPad + 12, borderBottomColor: colors.border, backgroundColor: colors.background },
+        ]}
+      >
         <Text style={[styles.title, { color: colors.foreground }]}>Requests</Text>
-        <View style={[styles.tabRow, { backgroundColor: colors.muted }]}>
-          {(["incoming", "sent"] as const).map((t) => (
-            <TouchableOpacity
-              key={t}
-              style={[
-                styles.tabBtn,
-                tab === t && { backgroundColor: colors.card },
-              ]}
-              onPress={() => setTab(t)}
-            >
-              <Text
-                style={[
-                  styles.tabText,
-                  {
-                    color: tab === t ? colors.primary : colors.mutedForeground,
-                    fontFamily: tab === t ? "Inter_600SemiBold" : "Inter_400Regular",
-                  },
-                ]}
+
+        <View style={[styles.tabs, { backgroundColor: colors.muted }]}>
+          {(["incoming", "sent"] as const).map((t) => {
+            const count = t === "incoming" ? incoming.length : sent.length;
+            const active = tab === t;
+            return (
+              <TouchableOpacity
+                key={t}
+                style={[styles.tabBtn, active && { backgroundColor: colors.card }]}
+                onPress={() => setTab(t)}
               >
-                {t === "incoming" ? `Incoming (${incoming.length})` : `Sent (${sent.length})`}
-              </Text>
-            </TouchableOpacity>
-          ))}
+                <Text
+                  style={[
+                    styles.tabLabel,
+                    {
+                      color: active ? colors.primary : colors.mutedForeground,
+                      fontFamily: active ? "Inter_600SemiBold" : "Inter_400Regular",
+                    },
+                  ]}
+                >
+                  {t === "incoming" ? "Incoming" : "Sent"}
+                </Text>
+                {count > 0 && (
+                  <View
+                    style={[
+                      styles.badge,
+                      { backgroundColor: active ? colors.primary : colors.mutedForeground },
+                    ]}
+                  >
+                    <Text style={styles.badgeText}>{count}</Text>
+                  </View>
+                )}
+              </TouchableOpacity>
+            );
+          })}
         </View>
       </View>
 
@@ -151,68 +163,114 @@ export default function RequestsScreen() {
         <FlatList
           data={items}
           keyExtractor={(item) => item.request.id}
-          contentContainerStyle={styles.list}
-          scrollEnabled={!!items.length}
+          contentContainerStyle={[styles.list, { paddingBottom: 120 }]}
+          scrollEnabled={items.length > 0}
+          showsVerticalScrollIndicator={false}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
           ListEmptyComponent={
             <View style={styles.emptyBox}>
-              <Feather name="inbox" size={40} color={colors.mutedForeground} />
-              <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>
-                No {tab} requests
+              <View style={[styles.emptyIcon, { backgroundColor: colors.muted }]}>
+                <Feather name={tab === "incoming" ? "inbox" : "send"} size={26} color={colors.mutedForeground} />
+              </View>
+              <Text style={[styles.emptyTitle, { color: colors.foreground }]}>
+                No {tab === "incoming" ? "incoming" : "sent"} requests
               </Text>
-            </View>
-          }
-          renderItem={({ item }) => (
-            <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-              <TouchableOpacity
-                style={styles.cardLeft}
-                onPress={() =>
-                  item.user &&
-                  router.push({ pathname: "/profile/[uid]", params: { uid: item.user.uid } })
-                }
-              >
-                <Avatar
-                  uri={item.user?.photoURL}
-                  name={item.user?.displayName ?? "?"}
-                  size={48}
-                />
-                <View style={styles.cardInfo}>
-                  <Text style={[styles.cardName, { color: colors.foreground }]}>
-                    {item.user?.displayName ?? "Unknown"}
-                  </Text>
-                  <Text style={[styles.cardSub, { color: colors.mutedForeground }]}>
-                    @{item.user?.username ?? "…"}
-                  </Text>
-                  {item.user?.profession ? (
-                    <Text style={[styles.cardSub, { color: colors.mutedForeground }]}>
-                      {item.user.profession}
-                    </Text>
-                  ) : null}
-                </View>
-              </TouchableOpacity>
-
-              {tab === "incoming" ? (
-                <View style={styles.actionRow}>
-                  <TouchableOpacity
-                    style={[styles.actionBtn, { backgroundColor: colors.primary }]}
-                    onPress={() => handleApprove(item.request)}
-                  >
-                    <Feather name="check" size={16} color="#fff" />
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[styles.actionBtn, { backgroundColor: colors.muted }]}
-                    onPress={() => handleReject(item.request)}
-                  >
-                    <Feather name="x" size={16} color={colors.destructive} />
-                  </TouchableOpacity>
-                </View>
-              ) : (
-                <TouchableOpacity onPress={() => handleCancel(item.request)}>
-                  <Text style={[styles.cancelText, { color: colors.destructive }]}>Cancel</Text>
+              <Text style={[styles.emptySub, { color: colors.mutedForeground }]}>
+                {tab === "incoming"
+                  ? "When someone wants to connect with you, it'll appear here."
+                  : "Requests you've sent to others will appear here."}
+              </Text>
+              {tab === "incoming" && (
+                <TouchableOpacity
+                  style={[styles.searchCta, { backgroundColor: colors.primary }]}
+                  onPress={() => router.push("/(tabs)/home")}
+                >
+                  <Text style={styles.searchCtaText}>Search for people</Text>
                 </TouchableOpacity>
               )}
             </View>
+          }
+          renderItem={({ item }) => (
+            <RequestCard
+              item={item}
+              tab={tab}
+              onApprove={handleApprove}
+              onReject={handleReject}
+              onCancel={handleCancel}
+              colors={colors}
+            />
           )}
         />
+      )}
+    </View>
+  );
+}
+
+function RequestCard({
+  item,
+  tab,
+  onApprove,
+  onReject,
+  onCancel,
+  colors,
+}: {
+  item: RequestItem;
+  tab: "incoming" | "sent";
+  onApprove: (r: ContactRequest) => void;
+  onReject: (r: ContactRequest) => void;
+  onCancel: (r: ContactRequest) => void;
+  colors: any;
+}) {
+  return (
+    <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+      <TouchableOpacity
+        style={styles.cardLeft}
+        onPress={() =>
+          item.user && router.push({ pathname: "/profile/[uid]", params: { uid: item.user.uid } })
+        }
+        activeOpacity={0.75}
+      >
+        <Avatar uri={item.user?.photoURL} name={item.user?.displayName ?? "?"} size={50} />
+        <View style={styles.cardInfo}>
+          <Text style={[styles.cardName, { color: colors.foreground }]} numberOfLines={1}>
+            {item.user?.displayName ?? "Unknown user"}
+          </Text>
+          <Text style={[styles.cardUsername, { color: colors.mutedForeground }]} numberOfLines={1}>
+            @{item.user?.username ?? "…"}
+          </Text>
+          {item.user?.profession ? (
+            <View style={styles.profRow}>
+              <Feather name="briefcase" size={11} color={colors.mutedForeground} />
+              <Text style={[styles.cardProf, { color: colors.mutedForeground }]} numberOfLines={1}>
+                {item.user.profession}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+      </TouchableOpacity>
+
+      {tab === "incoming" ? (
+        <View style={styles.actions}>
+          <TouchableOpacity
+            style={[styles.approveBtn, { backgroundColor: colors.primary }]}
+            onPress={() => onApprove(item.request)}
+          >
+            <Feather name="check" size={18} color="#fff" />
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.rejectBtn, { backgroundColor: colors.muted }]}
+            onPress={() => onReject(item.request)}
+          >
+            <Feather name="x" size={18} color={colors.destructive} />
+          </TouchableOpacity>
+        </View>
+      ) : (
+        <TouchableOpacity
+          style={[styles.cancelPill, { borderColor: colors.border }]}
+          onPress={() => onCancel(item.request)}
+        >
+          <Text style={[styles.cancelText, { color: colors.mutedForeground }]}>Cancel</Text>
+        </TouchableOpacity>
       )}
     </View>
   );
@@ -222,46 +280,89 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   header: {
     paddingHorizontal: 20,
-    paddingBottom: 16,
+    paddingBottom: 14,
     borderBottomWidth: 1,
     gap: 14,
   },
   title: { fontSize: 22, fontFamily: "Inter_700Bold" },
-  tabRow: {
+  tabs: {
     flexDirection: "row",
     borderRadius: 12,
     padding: 3,
   },
   tabBtn: {
     flex: 1,
-    paddingVertical: 8,
+    flexDirection: "row",
     alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 9,
     borderRadius: 10,
+    gap: 6,
   },
-  tabText: { fontSize: 14 },
-  list: { padding: 16, paddingBottom: 100 },
+  tabLabel: { fontSize: 14 },
+  badge: {
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 4,
+  },
+  badgeText: { fontSize: 10, fontFamily: "Inter_600SemiBold", color: "#fff" },
+  list: { padding: 16, gap: 10 },
   center: { flex: 1, alignItems: "center", justifyContent: "center" },
-  emptyBox: { alignItems: "center", paddingTop: 80, gap: 12 },
-  emptyText: { fontSize: 15, fontFamily: "Inter_400Regular" },
+  emptyBox: { alignItems: "center", paddingTop: 60, gap: 12, paddingHorizontal: 24 },
+  emptyIcon: {
+    width: 60,
+    height: 60,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 4,
+  },
+  emptyTitle: { fontSize: 18, fontFamily: "Inter_600SemiBold" },
+  emptySub: { fontSize: 14, fontFamily: "Inter_400Regular", textAlign: "center", lineHeight: 20 },
+  searchCta: {
+    marginTop: 8,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderRadius: 12,
+  },
+  searchCtaText: { color: "#fff", fontSize: 14, fontFamily: "Inter_600SemiBold" },
   card: {
     flexDirection: "row",
     alignItems: "center",
     padding: 14,
-    borderRadius: 14,
+    borderRadius: 16,
     borderWidth: 1,
-    marginBottom: 10,
+    gap: 12,
   },
   cardLeft: { flexDirection: "row", alignItems: "center", flex: 1, gap: 12 },
   cardInfo: { flex: 1, gap: 2 },
   cardName: { fontSize: 15, fontFamily: "Inter_600SemiBold" },
-  cardSub: { fontSize: 13, fontFamily: "Inter_400Regular" },
-  actionRow: { flexDirection: "row", gap: 8 },
-  actionBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+  cardUsername: { fontSize: 13, fontFamily: "Inter_400Regular" },
+  profRow: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 2 },
+  cardProf: { fontSize: 12, fontFamily: "Inter_400Regular" },
+  actions: { flexDirection: "row", gap: 8 },
+  approveBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     alignItems: "center",
     justifyContent: "center",
+  },
+  rejectBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  cancelPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 20,
+    borderWidth: 1,
   },
   cancelText: { fontSize: 13, fontFamily: "Inter_500Medium" },
 });

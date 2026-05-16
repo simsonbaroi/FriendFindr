@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from "react";
+import React, { useState, useCallback, useRef } from "react";
 import {
   View,
   Text,
@@ -8,10 +8,12 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Platform,
+  StatusBar,
 } from "react-native";
 import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
+import * as Haptics from "expo-haptics";
 import { useColors } from "@/hooks/useColors";
 import { useAuth } from "@/context/AuthContext";
 import { searchUsers } from "@/services/userService";
@@ -21,12 +23,13 @@ import { UserCard } from "@/components/UserCard";
 export default function HomeScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
 
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<UserProfile[]>([]);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
+  const inputRef = useRef<TextInput>(null);
 
   const topPad = Platform.OS === "web" ? 67 : insets.top;
 
@@ -34,6 +37,7 @@ export default function HomeScreen() {
     if (!query.trim() || !user) return;
     setLoading(true);
     setSearched(true);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     try {
       const found = await searchUsers(query, user.uid);
       setResults(found);
@@ -47,22 +51,50 @@ export default function HomeScreen() {
     setQuery("");
     setResults([]);
     setSearched(false);
+    inputRef.current?.focus();
   };
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <StatusBar barStyle={colors.statusBar} />
+
       {/* Header */}
-      <View style={[styles.headerBox, { paddingTop: topPad + 16, backgroundColor: colors.background, borderBottomColor: colors.border }]}>
-        <Text style={[styles.brandName, { color: colors.primary }]}>FriendFindr</Text>
-        <Text style={[styles.tagline, { color: colors.mutedForeground }]}>
-          Find people. Stay private.
-        </Text>
+      <View
+        style={[
+          styles.header,
+          { paddingTop: topPad + 12, backgroundColor: colors.background, borderBottomColor: colors.border },
+        ]}
+      >
+        <View style={styles.titleRow}>
+          <View>
+            <Text style={[styles.brand, { color: colors.primary }]}>FriendFindr</Text>
+            <Text style={[styles.greeting, { color: colors.mutedForeground }]}>
+              {profile?.displayName ? `Hello, ${profile.displayName.split(" ")[0]}` : "Find people"}
+            </Text>
+          </View>
+          <TouchableOpacity
+            style={[styles.settingsBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
+            onPress={() => router.push("/settings")}
+          >
+            <Feather name="settings" size={18} color={colors.mutedForeground} />
+          </TouchableOpacity>
+        </View>
+
         {/* Search bar */}
-        <View style={[styles.searchRow, { backgroundColor: colors.card, borderColor: colors.border }]}>
-          <Feather name="search" size={18} color={colors.mutedForeground} />
+        <View
+          style={[
+            styles.searchBar,
+            {
+              backgroundColor: colors.card,
+              borderColor: query ? colors.primary : colors.border,
+            },
+          ]}
+        >
+          <Feather name="search" size={18} color={query ? colors.primary : colors.mutedForeground} />
           <TextInput
+            ref={inputRef}
             style={[styles.searchInput, { color: colors.foreground }]}
-            placeholder="Search by name, username, profession…"
+            placeholder="Name, username, profession, tags…"
             placeholderTextColor={colors.mutedForeground}
             value={query}
             onChangeText={setQuery}
@@ -71,17 +103,20 @@ export default function HomeScreen() {
             autoCapitalize="none"
           />
           {!!query && (
-            <TouchableOpacity onPress={handleClear}>
-              <Feather name="x" size={18} color={colors.mutedForeground} />
+            <TouchableOpacity onPress={handleClear} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+              <Feather name="x-circle" size={18} color={colors.mutedForeground} />
             </TouchableOpacity>
           )}
         </View>
+
         {!!query.trim() && (
           <TouchableOpacity
             style={[styles.searchBtn, { backgroundColor: colors.primary }]}
             onPress={handleSearch}
+            activeOpacity={0.8}
           >
-            <Text style={[styles.searchBtnText, { color: colors.primaryForeground }]}>Search</Text>
+            <Feather name="search" size={16} color="#fff" />
+            <Text style={styles.searchBtnText}>Search</Text>
           </TouchableOpacity>
         )}
       </View>
@@ -90,32 +125,61 @@ export default function HomeScreen() {
       {loading ? (
         <View style={styles.center}>
           <ActivityIndicator color={colors.primary} size="large" />
+          <Text style={[styles.loadingText, { color: colors.mutedForeground }]}>Searching…</Text>
         </View>
       ) : (
         <FlatList
           data={results}
           keyExtractor={(item) => item.uid}
-          contentContainerStyle={styles.list}
-          scrollEnabled={!!results.length}
+          contentContainerStyle={[styles.list, { paddingBottom: 120 }]}
+          scrollEnabled={results.length > 0}
+          showsVerticalScrollIndicator={false}
+          ListHeaderComponent={
+            searched && results.length > 0 ? (
+              <Text style={[styles.resultCount, { color: colors.mutedForeground }]}>
+                {results.length} result{results.length !== 1 ? "s" : ""} for "{query}"
+              </Text>
+            ) : null
+          }
           ListEmptyComponent={
             <View style={styles.emptyBox}>
               {searched ? (
                 <>
-                  <Feather name="user-x" size={40} color={colors.mutedForeground} />
+                  <View style={[styles.emptyIcon, { backgroundColor: colors.muted }]}>
+                    <Feather name="user-x" size={28} color={colors.mutedForeground} />
+                  </View>
                   <Text style={[styles.emptyTitle, { color: colors.foreground }]}>No results found</Text>
                   <Text style={[styles.emptySub, { color: colors.mutedForeground }]}>
-                    Try a different name, username, or profession
+                    Try searching by a different name, username, or profession
                   </Text>
                 </>
               ) : (
                 <>
-                  <Feather name="users" size={44} color={colors.primary + "66"} />
+                  <View style={[styles.emptyIcon, { backgroundColor: colors.primary + "15" }]}>
+                    <Feather name="users" size={28} color={colors.primary} />
+                  </View>
                   <Text style={[styles.emptyTitle, { color: colors.foreground }]}>
                     Search for people
                   </Text>
                   <Text style={[styles.emptySub, { color: colors.mutedForeground }]}>
-                    Reconnect with friends while keeping your contact info private
+                    Find and reconnect with people by name, username, profession, or shared interests.
+                    Your contact info stays private.
                   </Text>
+
+                  {/* Tips */}
+                  <View style={[styles.tipsCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                    <Text style={[styles.tipsTitle, { color: colors.foreground }]}>Search tips</Text>
+                    {[
+                      ["at-sign", "Try their @username"],
+                      ["briefcase", "Search by profession"],
+                      ["tag", "Use a shared interest or tag"],
+                    ].map(([icon, tip]) => (
+                      <View key={tip} style={styles.tipRow}>
+                        <Feather name={icon as any} size={14} color={colors.primary} />
+                        <Text style={[styles.tipText, { color: colors.mutedForeground }]}>{tip}</Text>
+                      </View>
+                    ))}
+                  </View>
                 </>
               )}
             </View>
@@ -136,15 +200,28 @@ export default function HomeScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  headerBox: {
+  header: {
     paddingHorizontal: 20,
-    paddingBottom: 16,
+    paddingBottom: 14,
     borderBottomWidth: 1,
-    gap: 10,
+    gap: 12,
   },
-  brandName: { fontSize: 22, fontFamily: "Inter_700Bold" },
-  tagline: { fontSize: 13, fontFamily: "Inter_400Regular", marginTop: -4 },
-  searchRow: {
+  titleRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  brand: { fontSize: 20, fontFamily: "Inter_700Bold", letterSpacing: -0.3 },
+  greeting: { fontSize: 13, fontFamily: "Inter_400Regular", marginTop: 1 },
+  settingsBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  searchBar: {
     flexDirection: "row",
     alignItems: "center",
     borderRadius: 14,
@@ -159,19 +236,46 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_400Regular",
   },
   searchBtn: {
-    height: 42,
-    borderRadius: 12,
+    flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
+    height: 44,
+    borderRadius: 12,
+    gap: 6,
   },
   searchBtnText: {
+    color: "#fff",
     fontSize: 15,
     fontFamily: "Inter_600SemiBold",
-    textAlign: "center",
   },
-  list: { padding: 16, paddingBottom: 100 },
-  center: { flex: 1, alignItems: "center", justifyContent: "center" },
-  emptyBox: { flex: 1, alignItems: "center", paddingTop: 80, gap: 12, paddingHorizontal: 24 },
+  list: { padding: 16 },
+  resultCount: {
+    fontSize: 13,
+    fontFamily: "Inter_400Regular",
+    marginBottom: 12,
+  },
+  center: { flex: 1, alignItems: "center", justifyContent: "center", gap: 10 },
+  loadingText: { fontSize: 14, fontFamily: "Inter_400Regular" },
+  emptyBox: { alignItems: "center", paddingTop: 48, gap: 12, paddingHorizontal: 16 },
+  emptyIcon: {
+    width: 64,
+    height: 64,
+    borderRadius: 20,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 4,
+  },
   emptyTitle: { fontSize: 18, fontFamily: "Inter_600SemiBold", textAlign: "center" },
-  emptySub: { fontSize: 14, fontFamily: "Inter_400Regular", textAlign: "center" },
+  emptySub: { fontSize: 14, fontFamily: "Inter_400Regular", textAlign: "center", lineHeight: 20 },
+  tipsCard: {
+    width: "100%",
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 16,
+    gap: 10,
+    marginTop: 8,
+  },
+  tipsTitle: { fontSize: 13, fontFamily: "Inter_600SemiBold", marginBottom: 2 },
+  tipRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  tipText: { fontSize: 13, fontFamily: "Inter_400Regular" },
 });
